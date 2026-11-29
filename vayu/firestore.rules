@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owns(uid) { return signedIn() && request.auth.uid == uid; }
+    function anonymousGuest() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    match /userProfiles/{uid} {
+      allow read, create, update, delete: if owns(uid);
+    }
+
+    match /airshiftScenarios/{scenarioId} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'uid','title','city','baselineMode','alternativeMode',
+          'baselineExposureDose','alternativeExposureDose','exposureReductionPct',
+          'emissionsAvoidedGrams','notes','createdAt'
+        ]);
+      allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+    }
+
+    match /communityReports/{reportId} {
+      // Only public observations are queryable by all app visitors.
+      allow read: if resource.data.isPublic == true || (signedIn() && resource.data.uid == request.auth.uid);
+
+      // Anonymous Firebase Authentication supplies a unique UID without a visible sign-in flow.
+      allow create: if anonymousGuest()
+        && request.resource.data.keys().hasOnly([
+          'uid','authorDisplayName','city','areaName','lat','lng','category','severity',
+          'description','verificationStatus','corroborationCount','isPublic','createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.authorDisplayName == 'Community member'
+        && request.resource.data.isPublic == true
+        && request.resource.data.city is string
+        && request.resource.data.city.size() >= 2
+        && request.resource.data.city.size() <= 80
+        && request.resource.data.areaName is string
+        && request.resource.data.areaName.size() >= 2
+        && request.resource.data.areaName.size() <= 100
+        && request.resource.data.lat is number
+        && request.resource.data.lat >= -90
+        && request.resource.data.lat <= 90
+        && request.resource.data.lng is number
+        && request.resource.data.lng >= -180
+        && request.resource.data.lng <= 180
+        && request.resource.data.category in ['visible_smoke','waste_burning','construction_dust','unusual_odour','industrial_emissions']
+        && request.resource.data.severity in ['low','moderate','high']
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 5
+        && request.resource.data.description.size() <= 500
+        && request.resource.data.verificationStatus == 'unverified'
+        && request.resource.data.corroborationCount == 1
+        && request.resource.data.createdAt == request.time;
+
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update: if anonymousGuest() && (
+        (resource.data.uid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['corroborationCount','verificationStatus','updatedAt'])
+          && request.resource.data.corroborationCount == resource.data.corroborationCount + 1
+          && request.resource.data.verificationStatus == 'corroborated'
+          && existsAfter(/databases/$(database)/documents/communityReports/$(reportId)/corroborations/$(request.auth.uid))
+          && !exists(/databases/$(database)/documents/communityReports/$(reportId)/corroborations/$(request.auth.uid)))
+      );
+
+      match /corroborations/{uid} {
+        allow read: if owns(uid);
+        allow create: if anonymousGuest() && owns(uid)
+          && request.auth.uid != get(/databases/$(database)/documents/communityReports/$(reportId)).data.uid
+          && request.resource.data.keys().hasOnly(['uid','reportId','createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.reportId == reportId
+          && request.resource.data.createdAt == request.time
+          && !exists(/databases/$(database)/documents/communityReports/$(reportId)/corroborations/$(uid));
+        allow update, delete: if false;
+      }
+    }
+  }
+}

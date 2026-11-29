@@ -1,0 +1,17 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# React SPA fallback. API URLs are routed directly by the Netlify Function's
+# explicit config.path entries in netlify/functions/api.ts.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
